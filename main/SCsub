@@ -23,6 +23,13 @@ env_main.CommandNoCache(
     env.Run(main_builders.make_splash),
 )
 
+if env_main.editor_build and env_main["module_gdscript_enabled"]:
+    env_main.CommandNoCache(
+        "#main/cm_probe.gen.h",
+        "#main/cm_probe.gd",
+        env.Run(main_builders.make_cm_probe),
+    )
+
 if env_main.editor_build and not env_main["no_editor_splash"]:
     env_main.CommandNoCache(
         "#main/splash_editor.gen.h",

@@ -1,0 +1,109 @@
+"""Exercise CM's editor-only JSON test runner against a disposable project."""
+
+import argparse
+import json
+from pathlib import Path
+from subprocess import PIPE, STDOUT, run
+from tempfile import TemporaryDirectory
+
+SCENE = """[gd_scene load_steps=2 format=3]
+
+[sub_resource type="GDScript" id="Script"]
+script/source = "extends Node
+var hits := 0
+var motion := Vector2.ZERO
+
+func _input(event):
+    if event is InputEventKey and event.pressed and event.keycode==KEY_SPACE:
+        hits+=1
+    if event is InputEventMouseMotion:
+        motion+=event.screen_relative
+"
+
+[node name="Fixture" type="Node"]
+script = SubResource("Script")
+
+[node name="Start" type="Button" parent="."]
+offset_right = 140.0
+offset_bottom = 62.0
+text = "Test button"
+
+[node name="Other" type="Node" parent="."]
+"""
+
+
+def test_suite(engine: Path, project: Path, render: bool) -> None:
+    (project / "project.godot").write_text(
+        'config_version=5\n[application]\nconfig/name="CM Probe Fixture"\nrun/main_scene="res://main.tscn"\n',
+        encoding="utf-8",
+    )
+    (project / "main.tscn").write_text(SCENE, encoding="utf-8")
+
+    def case(name, steps, expected=0, timeout=240, display=False):
+        folder = project / name
+        spec = project / f"{name}.json"
+        if isinstance(steps, str):
+            spec.write_text(steps, encoding="utf-8")
+        else:
+            spec.write_text(json.dumps({"schema": 1, "steps": steps, "timeout_ticks": timeout}), encoding="utf-8")
+        command = [str(engine), "--path", str(project), "--fixed-fps", "60", "--quit-after", "300"]
+        if not display:
+            command.append("--headless")
+        command.extend(["--cm-probe", str(spec), "--cm-out", str(folder)])
+        result = run(command, timeout=40, stdout=PIPE, stderr=STDOUT, encoding="utf-8", errors="replace")
+        report_path = folder / "report.json"
+        assert report_path.is_file(), (name, result.returncode, result.stdout)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        assert report["schema"] == 1 and report["ok"] == (expected == 0), (name, report)
+        assert report["exit_code"] == result.returncode == expected, (name, result.stdout, report)
+        assert expected == 0 or report["failures"] or report["errors"], name
+        print("PASS", name, result.returncode)
+        return report
+
+    result = case(
+        "input",
+        [
+            {"op": "wait", "frames": 4},
+            {"op": "expect", "path": "Missing", "property": "@exists", "equals": False},
+            {"op": "tree", "depth": 2, "limit": 2},
+            {"op": "focus", "path": "Start"},
+            {"op": "expect", "property": "@focus", "path": "Start", "equals": True},
+            {"op": "inspect", "path": "Start", "property": "text"},
+            {"op": "key", "name": "Space", "down": True},
+            {"op": "key", "name": "Space", "down": False},
+            {"op": "expect", "property": "hits", "equals": 1},
+            {"op": "mouse", "x": 11, "y": -2},
+            {"op": "expect", "property": "motion", "equals": [11, -2], "tolerance": 0.01},
+            {"op": "action", "name": "ui_left", "down": True},
+            {"op": "action", "name": "ui_left", "down": False},
+            {"op": "click", "button": 1, "x": 21, "y": 18, "down": True},
+            {"op": "click", "button": 1, "x": 21, "y": 18, "down": False},
+            {"op": "sample"},
+        ],
+    )
+    tree = result["steps"][2]["tree"]
+    assert len(tree["nodes"]) == 2 and tree["truncated"]
+    assert result["steps"][5]["value"] == "Test button"
+    assert result["steps"][-1]["metrics"]["objects"] > 0
+    mismatch = case("mismatch", [{"op": "expect", "property": "hits", "equals": 39}], 1)
+    assert mismatch["steps"][0]["value"] == 0
+    case("missing", [{"op": "inspect", "path": "Absent", "property": "visible"}], 1)
+    case("timeout", [{"op": "wait", "frames": 20}], 1, timeout=5)
+    case("invalid", '{"schema": ', 2)
+    case("types", [{"op": "key", "name": 32, "down": "yes"}], 2)
+    case("unsupported", [{"op": "eval", "code": "ignored"}], 2)
+    case("invalid_label", [{"op": "capture", "label": "../unexpected"}], 2)
+    case("no_display", [{"op": "capture", "label": "headless"}], 2)
+    if render:
+        visible = case("visible", [{"op": "wait", "frames": 30}, {"op": "capture", "label": "ui"}], display=True)
+        assert (project / "visible" / "ui.png").stat().st_size > 200
+        assert visible["steps"][-1]["size"][0] > 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("editor", type=Path)
+    parser.add_argument("--render", action="store_true")
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="CM probe ") as directory:
+        test_suite(args.editor.resolve(strict=True), Path(directory), args.render)

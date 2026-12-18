@@ -153,6 +153,9 @@
 
 #ifdef MODULE_GDSCRIPT_ENABLED
 #include "modules/gdscript/gdscript.h"
+#ifdef TOOLS_ENABLED
+#include "main/cm_probe.gen.h"
+#endif
 #if defined(TOOLS_ENABLED) && !defined(GDSCRIPT_NO_LSP)
 #include "modules/gdscript/language_server/gdscript_language_server.h"
 #endif // TOOLS_ENABLED && !GDSCRIPT_NO_LSP
@@ -215,6 +218,10 @@ static String locale;
 static String log_file;
 static bool show_help = false;
 static uint64_t quit_after = 0;
+#if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
+static String cm_probe_path;
+static String cm_output_path;
+#endif
 #ifdef TOOLS_ENABLED
 static ProcessID editor_pid = 0;
 static bool found_project = false;
@@ -507,6 +514,10 @@ void Main::print_help(const char *p_binary) {
 	print_help_title("Run options");
 	print_help_option("--, ++", "Separator for user-provided arguments. Following arguments are not used by the engine, but can be read from `OS.get_cmdline_user_args()`.\n");
 #ifdef TOOLS_ENABLED
+#ifdef MODULE_GDSCRIPT_ENABLED
+	print_help_option("--cm-probe <case.json>", "Run a local CM scene check and exit with a JSON report.\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--cm-out <directory>", "Directory for CM reports and captures (default: user://cm-reports).\n", CLI_OPTION_AVAILABILITY_EDITOR);
+#endif
 	print_help_option("-e, --editor", "Start the editor instead of running the scene.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("-p, --project-manager", "Start the project manager, even if a project is auto-detected.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--recovery-mode", "Start the editor in recovery mode, which disables features that can typically cause startup crashes, such as tool scripts, editor plugins, GDExtension addons, and others.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1715,6 +1726,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			display_driver = NULL_DISPLAY_DRIVER;
 			main_args.push_back(arg);
 #ifdef MODULE_GDSCRIPT_ENABLED
+		} else if (arg == "--cm-probe" || arg == "--cm-out") {
+			String &value = arg == "--cm-probe" ? cm_probe_path : cm_output_path;
+			if (!value.is_empty() || !N || N->get().is_empty() || N->get().begins_with("--")) {
+				OS::get_singleton()->print("Expected one path for %s, aborting.\n", arg.utf8().get_data());
+				goto error;
+			}
+			value = N->get().replace_char('\\', '/');
+			N = N->next();
 		} else if (arg == "--gdscript-docs") {
 			if (N) {
 				project_path = N->get();
@@ -4411,6 +4430,12 @@ int Main::start() {
 	}
 #endif
 
+#if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
+	ERR_FAIL_COND_V_MSG(!cm_output_path.is_empty() && cm_probe_path.is_empty(), EXIT_FAILURE, "--cm-out requires --cm-probe.");
+	ERR_FAIL_COND_V_MSG(!cm_probe_path.is_empty() && (editor || project_manager || !script.is_empty() || game_path.is_empty()),
+			EXIT_FAILURE, "--cm-probe requires a game scene and cannot run with --editor, --project-manager or --script.");
+#endif
+
 	MainLoop *main_loop = nullptr;
 	if (editor) {
 		main_loop = memnew(SceneTree);
@@ -4486,6 +4511,9 @@ int Main::start() {
 	OS::get_singleton()->set_main_loop(main_loop);
 
 	SceneTree *sml = Object::cast_to<SceneTree>(main_loop);
+#if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
+	ERR_FAIL_COND_V_MSG(!cm_probe_path.is_empty() && !sml, EXIT_FAILURE, "--cm-probe requires a SceneTree main loop.");
+#endif
 	if (sml) {
 #ifdef DEBUG_ENABLED
 		if (debug_collisions) {
@@ -4820,6 +4848,23 @@ int Main::start() {
 				}
 
 				ERR_FAIL_NULL_V_MSG(scene, EXIT_FAILURE, "Failed loading scene: " + local_game_path + ".");
+#if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
+				if (!cm_probe_path.is_empty()) {
+					Ref<GDScript> probe_script;
+					probe_script.instantiate();
+					probe_script->set_source_code(String::utf8(reinterpret_cast<const char *>(cm_probe_source), sizeof(cm_probe_source)));
+					if (probe_script->reload() != OK || !probe_script->can_instantiate()) {
+						memdelete(scene);
+						ERR_FAIL_V_MSG(EXIT_FAILURE, "Failed to load the embedded CM scene probe.");
+					}
+					Node *probe = memnew(Node);
+					probe->set_name("CMProbe");
+					probe->set_meta("case_path", cm_probe_path);
+					probe->set_meta("out_path", cm_output_path);
+					probe->set_script(probe_script);
+					sml->get_root()->add_child(probe, false, Node::INTERNAL_MODE_BACK);
+				}
+#endif
 				sml->add_current_scene(scene);
 
 #ifdef MACOS_ENABLED
