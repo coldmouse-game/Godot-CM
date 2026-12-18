@@ -38,6 +38,15 @@
 				Returns the smallest height value found in [member map_data]. Recalculates only when [member map_data] changes.
 			</description>
 		</method>
+		<method name="get_terrain_mesh_arrays" qualifiers="const">
+			<return type="Array" />
+			<param index="0" name="region" type="Rect2i" default="Rect2i(0, 0, 0, 0)" />
+			<description>
+				Returns indexed triangles suitable for [method ArrayMesh.add_surface_from_arrays] with [constant Mesh.PRIMITIVE_TRIANGLES]. Positions use this shape's local coordinates and collision diagonal. The arrays include smooth normals and UVs spanning 0 to 1 over the entire height map.
+				By default the whole grid is used. A non-default [param region] selects samples in X and Z, starting at the first sample in the top left. Its size counts samples, not cells, and must be at least 2 on both axes. Adjacent regions should overlap by one row or column. Normals use neighboring samples outside the region where available.
+				Triangles touching holes are omitted. Returns an empty array if there are no triangles or the region is invalid. Build a new surface after changing the height data.
+			</description>
+		</method>
 		<method name="update_map_data_from_image">
 			<return type="void" />
 			<param index="0" name="image" type="Image" />

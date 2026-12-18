@@ -37,6 +37,106 @@
 
 #include <cfloat> // FLT_MAX
 
+Array HeightMapShape3D::get_terrain_mesh_arrays(const Rect2i &p_region) const {
+	if (map_width < 2 || map_depth < 2) {
+		return Array();
+	}
+
+	ERR_FAIL_COND_V(int64_t(map_width) * map_depth != map_data.size(), Array());
+
+	const Rect2i region = p_region == Rect2i() ? Rect2i(0, 0, map_width, map_depth) : p_region;
+	const int width = region.size.x;
+	const int depth = region.size.y;
+	ERR_FAIL_COND_V_MSG(width < 2 || depth < 2, Array(), "A terrain region needs at least two samples per axis.");
+	ERR_FAIL_COND_V_MSG(region.position.x < 0 || region.position.y < 0 ||
+					width > map_width - region.position.x || depth > map_depth - region.position.y,
+			Array(), "The terrain region must fit inside the height map.");
+
+	const int64_t vertex_count = int64_t(width) * depth;
+	const int64_t quad_count = int64_t(width - 1) * (depth - 1);
+	ERR_FAIL_COND_V_MSG(vertex_count > INT32_MAX || quad_count > INT32_MAX / 6, Array(), "The requested surface is too large. Use smaller regions.");
+
+	Vector<Vector3> vertices;
+	Vector<Vector3> normals;
+	Vector<Vector2> uvs;
+	Vector<int32_t> indices;
+	ERR_FAIL_COND_V(vertices.resize_uninitialized(vertex_count) != OK || normals.resize_uninitialized(vertex_count) != OK ||
+					uvs.resize_uninitialized(vertex_count) != OK || indices.resize_uninitialized(quad_count * 6) != OK,
+			Array());
+
+	Vector3 *vertex = vertices.ptrw();
+	Vector3 *normal = normals.ptrw();
+	Vector2 *uv = uvs.ptrw();
+	int32_t *index = indices.ptrw();
+	const real_t *height = map_data.ptr();
+	const real_t offset_x = (map_width - 1) * real_t(0.5);
+	const real_t offset_z = (map_depth - 1) * real_t(0.5);
+	const real_t inv_x = real_t(1.0) / (map_width - 1);
+	const real_t inv_z = real_t(1.0) / (map_depth - 1);
+
+	// Sample across region borders so neighboring tiles share their lighting.
+	const auto sample_valid = [](real_t p_height) {
+		return Math::is_finite(p_height) && p_height != FLT_MAX;
+	};
+	const auto slope = [&](real_t p_center, int p_sample, int p_stride, int p_coord, int p_extent) {
+		const bool has_prev = p_coord > 0 && sample_valid(height[p_sample - p_stride]);
+		const bool has_next = p_coord + 1 < p_extent && sample_valid(height[p_sample + p_stride]);
+		const real_t prev = has_prev ? height[p_sample - p_stride] : p_center;
+		const real_t next = has_next ? height[p_sample + p_stride] : p_center;
+		return (prev - next) * (has_prev && has_next ? real_t(0.5) : real_t(1.0));
+	};
+
+	int cursor = 0;
+	for (int z = 0; z < depth; z++) {
+		const int gz = z + region.position.y;
+		for (int x = 0; x < width; x++) {
+			const int gx = x + region.position.x;
+			const int s = gz * map_width + gx;
+			const int v = z * width + x;
+			const real_t h = height[s];
+			const bool valid = sample_valid(h);
+			vertex[v] = Vector3(gx - offset_x, valid ? h : 0, gz - offset_z);
+			uv[v] = Vector2(gx * inv_x, gz * inv_z);
+			if (valid) {
+				normal[v] = Vector3(slope(h, s, 1, gx, map_width), 1, slope(h, s, map_width, gz, map_depth)).normalized();
+			} else {
+				normal[v] = Vector3(0, 1, 0);
+			}
+
+			if (x + 1 == width || z + 1 == depth) {
+				continue;
+			}
+			// Match the collision diagonal. Both triangles share these corners.
+			if (!sample_valid(height[s + 1]) || !sample_valid(height[s + map_width])) {
+				continue;
+			}
+			if (valid) {
+				index[cursor++] = v;
+				index[cursor++] = v + 1;
+				index[cursor++] = v + width;
+			}
+			if (sample_valid(height[s + map_width + 1])) {
+				index[cursor++] = v + width;
+				index[cursor++] = v + 1;
+				index[cursor++] = v + width + 1;
+			}
+		}
+	}
+
+	if (cursor == 0) {
+		return Array();
+	}
+	indices.resize(cursor);
+
+	Array arrays;
+	arrays.resize(Mesh::ARRAY_MAX);
+	arrays[Mesh::ARRAY_VERTEX] = vertices;
+	arrays[Mesh::ARRAY_NORMAL] = normals;
+	arrays[Mesh::ARRAY_TEX_UV] = uvs;
+	arrays[Mesh::ARRAY_INDEX] = indices;
+	return arrays;
+}
+
 Vector<Vector3> HeightMapShape3D::get_debug_mesh_lines() const {
 	Vector<Vector3> points;
 
@@ -353,6 +453,7 @@ void HeightMapShape3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_map_data"), &HeightMapShape3D::get_map_data);
 	ClassDB::bind_method(D_METHOD("get_min_height"), &HeightMapShape3D::get_min_height);
 	ClassDB::bind_method(D_METHOD("get_max_height"), &HeightMapShape3D::get_max_height);
+	ClassDB::bind_method(D_METHOD("get_terrain_mesh_arrays", "region"), &HeightMapShape3D::get_terrain_mesh_arrays, DEFVAL(Rect2i()));
 
 	ClassDB::bind_method(D_METHOD("update_map_data_from_image", "image", "height_min", "height_max"), &HeightMapShape3D::update_map_data_from_image);
 

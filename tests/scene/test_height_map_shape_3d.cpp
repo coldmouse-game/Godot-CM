@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_height_map_shape_3d)
 
 #include "core/io/image.h"
 #include "scene/resources/3d/height_map_shape_3d.h"
+#include "scene/resources/mesh.h"
 
 namespace TestHeightMapShape3D {
 
@@ -115,6 +116,73 @@ TEST_CASE("[SceneTree][HeightMapShape3D] update_map_data_from_image") {
 	// Check the min and max heights.
 	CHECK(height_map_shape->get_min_height() == 0.0);
 	CHECK(height_map_shape->get_max_height() == 10.0);
+}
+
+TEST_CASE("[SceneTree][HeightMapShape3D] Surface arrays share the shape's grid and diagonal") {
+	Ref<HeightMapShape3D> shape = memnew(HeightMapShape3D);
+	shape->set_map_width(3);
+	shape->set_map_data(Vector<real_t>{ 0, 2, 4, -1, 1, 3 });
+
+	const Array arrays = shape->get_terrain_mesh_arrays();
+	REQUIRE(arrays.size() == Mesh::ARRAY_MAX);
+	const Vector<Vector3> vertices = arrays[Mesh::ARRAY_VERTEX];
+	const Vector<Vector3> normals = arrays[Mesh::ARRAY_NORMAL];
+	const Vector<Vector2> uvs = arrays[Mesh::ARRAY_TEX_UV];
+	const Vector<int32_t> indices = arrays[Mesh::ARRAY_INDEX];
+	REQUIRE(vertices.size() == 6);
+	REQUIRE(normals.size() == 6);
+	REQUIRE(uvs.size() == 6);
+	CHECK(vertices[0] == Vector3(-1, 0, -0.5));
+	CHECK(vertices[5] == Vector3(1, 3, 0.5));
+	CHECK(uvs[0] == Vector2(0, 0));
+	CHECK(uvs[5] == Vector2(1, 1));
+	for (const Vector3 &normal : normals) {
+		CHECK(normal.is_equal_approx(Vector3(-2, 1, 1).normalized()));
+	}
+	const Vector<int32_t> expected = { 0, 1, 3, 3, 1, 4, 1, 2, 4, 4, 2, 5 };
+	CHECK(indices == expected);
+}
+
+TEST_CASE("[SceneTree][HeightMapShape3D] Overlapping tiles agree on nonlinear shared boundaries") {
+	Ref<HeightMapShape3D> shape = memnew(HeightMapShape3D);
+	shape->set_map_width(3);
+	shape->set_map_data(Vector<real_t>{ 0, 1, 4, 1, 2, 5 });
+	const Array left = shape->get_terrain_mesh_arrays(Rect2i(0, 0, 2, 2));
+	const Array right = shape->get_terrain_mesh_arrays(Rect2i(1, 0, 2, 2));
+	REQUIRE(left.size() == Mesh::ARRAY_MAX);
+	REQUIRE(right.size() == Mesh::ARRAY_MAX);
+	for (int i = 0; i < 4; i += 2) {
+		for (int slot : { Mesh::ARRAY_VERTEX, Mesh::ARRAY_NORMAL, Mesh::ARRAY_TEX_UV }) {
+			CHECK(left[slot].get(i + 1) == right[slot].get(i));
+		}
+	}
+	ERR_PRINT_OFF;
+	CHECK(shape->get_terrain_mesh_arrays(Rect2i(-1, 0, 2, 2)).is_empty());
+	CHECK(shape->get_terrain_mesh_arrays(Rect2i(0, 0, INT32_MAX, 2)).is_empty());
+	CHECK(shape->get_terrain_mesh_arrays(Rect2i(1, 0, 1, 2)).is_empty());
+	ERR_PRINT_ON;
+}
+
+TEST_CASE("[SceneTree][HeightMapShape3D] Omit triangles touching holes and skip degenerate grids") {
+	Ref<HeightMapShape3D> shape = memnew(HeightMapShape3D);
+	shape->set_map_data(Vector<real_t>{ 0, 1, 2, Math::NaN });
+	const Array arrays = shape->get_terrain_mesh_arrays();
+	REQUIRE(arrays.size() == Mesh::ARRAY_MAX);
+	const Vector<int32_t> indices = arrays[Mesh::ARRAY_INDEX];
+	const Vector<int32_t> expected = { 0, 1, 2 };
+	CHECK(indices == expected);
+	const Vector<Vector3> vertices = arrays[Mesh::ARRAY_VERTEX];
+	const Vector<Vector3> normals = arrays[Mesh::ARRAY_NORMAL];
+	for (const Vector3 &vertex : vertices) {
+		CHECK(vertex.is_finite());
+	}
+	for (const Vector3 &normal : normals) {
+		CHECK(normal.is_finite());
+	}
+	shape->set_map_data(Vector<real_t>{ 1, Math::NaN, 1, 1 });
+	CHECK(shape->get_terrain_mesh_arrays().is_empty());
+	shape->set_map_depth(1);
+	CHECK(shape->get_terrain_mesh_arrays().is_empty());
 }
 
 } // namespace TestHeightMapShape3D

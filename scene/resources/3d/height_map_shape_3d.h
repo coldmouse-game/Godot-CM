@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/rect2i.h"
 #include "scene/resources/3d/shape_3d.h"
 
 class ArrayMesh;
@@ -58,6 +59,7 @@ public:
 
 	real_t get_min_height() const;
 	real_t get_max_height() const;
+	Array get_terrain_mesh_arrays(const Rect2i &p_region = Rect2i()) const;
 
 	void update_map_data_from_image(const Ref<Image> &p_image, real_t p_height_min, real_t p_height_max);
 
