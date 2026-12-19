@@ -320,7 +320,8 @@ func _profile_frames(item: Dictionary, frames: int, warmup: int) -> void:
 		_stop("Clock did not advance during frame profiling.", 1)
 		return
 	intervals.sort()
-	var pixels := get_viewport().get_texture().get_size()
+	var target_size: Callable = get_meta(&"target_size")
+	var pixels: Vector2 = target_size.call()
 	item["profile"] = {
 		"frames": frames, "warmup": warmup, "duration_ms": duration,
 		"fps": frames * 1000.0 / duration, "mean_ms": duration / frames,

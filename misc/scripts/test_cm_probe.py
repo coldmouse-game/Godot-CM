@@ -159,6 +159,23 @@ def test_suite(engine: Path, project: Path, render: bool) -> None:
             assert abs(sample["mean_ms"] * sample["fps"] - 1000) < 0.01
             assert abs(sample["mean_ms"] * count - sample["duration_ms"]) < 0.01
         case("profile_timeout", [dict(profile_step, frames=36000)], 1, timeout=8, display=True, realtime=True)
+        settings = (project / "project.godot").read_text(encoding="utf-8")
+        for mode, expected in (("canvas_items", [640, 360]), ("viewport", [320, 180])):
+            (project / "project.godot").write_text(
+                settings + "\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=180\n"
+                'window/size/window_width_override=640\nwindow/size/window_height_override=360\n'
+                f'window/stretch/mode="{mode}"\n',
+                encoding="utf-8",
+            )
+            scaled = case(
+                "scaled_" + mode,
+                [profile_step, {"op": "capture", "label": "pixels"}],
+                display=True, realtime=True, timeout=900,
+            )
+            observed = scaled["steps"][0]["profile"]["size"]
+            captured = scaled["steps"][1]["size"]
+            assert observed == captured == expected, (mode, observed, captured, expected)
+        (project / "project.godot").write_text(settings, encoding="utf-8")
         visible = case("visible", [{"op": "wait", "frames": 30}, {"op": "capture", "label": "ui"}], display=True)
         assert (project / "visible" / "ui.png").stat().st_size > 200
         assert visible["steps"][-1]["size"][0] > 0

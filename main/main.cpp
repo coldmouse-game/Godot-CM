@@ -48,6 +48,7 @@
 #include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
 #include "core/object/script_language.h"
@@ -4872,6 +4873,9 @@ int Main::start() {
 					probe->set_meta("case_path", cm_probe_path);
 					probe->set_meta("out_path", cm_output_path);
 					probe->set_meta("fixed_fps", fixed_fps);
+					// ViewportTexture dimensions include the window's stretch. Use the actual
+					// render target, queried after each sample without a GPU readback.
+					probe->set_meta("target_size", callable_mp(static_cast<Viewport *>(sml->get_root()), &Viewport::get_camera_rect_size));
 					probe->set_script(probe_script);
 					sml->get_root()->add_child(probe, false, Node::INTERNAL_MODE_BACK);
 				}
