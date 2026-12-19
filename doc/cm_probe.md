@@ -50,9 +50,20 @@ Use one operation per step. Execution starts after scene readiness, before gamep
 | `inspect` | `path`, `property` | Read one scalar, vector or color. Vector and color values are numeric arrays. |
 | `expect` | `path`, `property`, `equals`, optional `tolerance` | Compare a readable property with the provided value, then stop on a mismatch. |
 | `sample` | — | Collect render, memory and frame timing counters. |
+| `profile_frames` | `frames`, optional `warmup` | Time 1..36000 rendered frame intervals after 0..3600 warmup draws (default 12). |
 | `capture` | `label` | Write a PNG to the output directory and check sampled luminance for blank frames. |
 
 Paths default to the current scene, `.`. Absolute node paths also work. Supported virtual properties are `@exists`, `@visible`, `@type` and `@focus`. Name important runtime nodes explicitly so reports stay stable. Capture labels must be unique identifiers of at most 80 characters. No arbitrary expressions, method calls or property writes are accepted.
+
+## Render pacing
+
+For a real-time run, omit `--headless`, `--fixed-fps` and `--write-movie`. A display is required. Use `--disable-vsync` to measure uncapped throughput and check any project frame cap. For example, start a scene, wait for it to load, then add this step.
+
+```json
+{"op":"profile_frames","label":"beach","warmup":90,"frames":600}
+```
+
+The step blocks further probe input while gameplay continues. Budget enough scenario ticks to render the requested frames at the slowest expected rate. Held inputs stay down across the step. One extra draw sets the clock origin. The `profile` object records wall time between `RenderingServer.frame_post_draw` signals, including game work and pacing. This measures application cadence. It does not measure GPU duration or monitor scanout. FPS is interval count divided by total elapsed seconds. Percentiles use nearest rank. The report also counts intervals over 1/60 and 1/30 second, captures peak engine counters, and identifies the viewport, adapter, renderer, VSync mode and FPS cap. Engine memory counters do not represent total process memory.
 
 ## Result and limits
 

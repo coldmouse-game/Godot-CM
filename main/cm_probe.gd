@@ -6,7 +6,7 @@ const MAX_STEPS := 4096
 const MAX_TICKS := 360000
 const MAX_CASE_BYTES := 1024 * 1024
 const TREE_LIMIT := 512
-const NAMES := ["wait", "wait_until", "key", "action", "click", "mouse", "tree", "focus", "inspect", "expect", "capture", "sample"]
+const NAMES := ["wait", "wait_until", "key", "action", "click", "mouse", "tree", "focus", "inspect", "expect", "capture", "sample", "profile_frames"]
 
 class Issues extends Logger:
 	var lock := Mutex.new()
@@ -83,6 +83,9 @@ func _validate(step: Dictionary) -> String:
 				return "Expected finite x and y."
 			if op == "click" and (not step.get("down") is bool or not _whole(step.get("button", 1), 1, 3)):
 				return "Click needs a boolean down and button 1, 2 or 3."
+		"profile_frames":
+			if not _whole(step.get("frames"), 1, 36000) or not _whole(step.get("warmup", 12), 0, 3600):
+				return "profile_frames expects frames 1..36000 and warmup 0..3600."
 		"capture":
 			var label: String = step.get("label", "")
 			if not label.is_valid_identifier() or label.length() > 80 or labels.has(label):
@@ -269,6 +272,71 @@ func _action(action_name: String, down: bool) -> void:
 		pressed_actions.erase(action_name)
 		Input.action_release(action_name)
 
+func _profile_frames(item: Dictionary, frames: int, warmup: int) -> void:
+	if DisplayServer.get_name() == "headless":
+		_stop("Frame profiling needs a rendering display. Remove --headless.", 2)
+		return
+	if int(get_meta(&"fixed_fps", -1)) != -1:
+		_stop("Frame profiling needs real time. Remove --fixed-fps and --write-movie.", 2)
+		return
+	drawing = true
+	last_draw_tick = tick
+	var intervals := PackedInt64Array()
+	intervals.resize(frames)
+	var peak_calls := 0
+	var peak_primitives := 0
+	var peak_video := 0
+	var peak_static := 0
+	var over_16 := 0
+	var over_33 := 0
+	var start := 0
+	var previous := 0
+	# Warmup is excluded. One render establishes the initial time; subsequent
+	# signals bound complete intervals, independent of the physics tick count.
+	for i in range(-warmup, frames + 1):
+		await RenderingServer.frame_post_draw
+		if finishing:
+			return
+		var now := Time.get_ticks_usec()
+		last_draw_tick = tick
+		if i < 0:
+			continue
+		if i == 0:
+			start = now
+		else:
+			var elapsed := now - previous
+			intervals[i - 1] = elapsed
+			if elapsed * 60 > 1000000:
+				over_16 += 1
+			if elapsed * 30 > 1000000:
+				over_33 += 1
+			peak_calls = maxi(peak_calls, int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+			peak_primitives = maxi(peak_primitives, int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
+			peak_video = maxi(peak_video, int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)))
+			peak_static = maxi(peak_static, int(Performance.get_monitor(Performance.MEMORY_STATIC)))
+		previous = now
+	var duration := (previous - start) / 1000.0
+	if duration <= 0.0:
+		_stop("Clock did not advance during frame profiling.", 1)
+		return
+	intervals.sort()
+	var pixels := get_viewport().get_texture().get_size()
+	item["profile"] = {
+		"frames": frames, "warmup": warmup, "duration_ms": duration,
+		"fps": frames * 1000.0 / duration, "mean_ms": duration / frames,
+		"min_ms": intervals[0] / 1000.0, "max_ms": intervals[-1] / 1000.0,
+		"p50_ms": intervals[ceili(frames * 0.50) - 1] / 1000.0,
+		"p95_ms": intervals[ceili(frames * 0.95) - 1] / 1000.0,
+		"p99_ms": intervals[ceili(frames * 0.99) - 1] / 1000.0,
+		"over_60hz_budget": over_16, "over_30hz_budget": over_33,
+		"peak_draw_calls": peak_calls, "peak_primitives": peak_primitives,
+		"peak_video_bytes": peak_video, "peak_static_bytes": peak_static,
+		"size": [pixels.x, pixels.y], "adapter": RenderingServer.get_video_adapter_name(),
+		"renderer": RenderingServer.get_current_rendering_method(),
+		"vsync": DisplayServer.window_get_vsync_mode(), "max_fps": Engine.max_fps
+	}
+	drawing = false
+
 func _capture(item: Dictionary) -> void:
 	if DisplayServer.get_name() == "headless":
 		_stop("Capture needs a rendering display. Remove --headless.", 2)
@@ -346,6 +414,8 @@ func _physics_process(_delta: float) -> void:
 			due = tick + int(step.frames)
 		"sample":
 			item["metrics"] = _metrics()
+		"profile_frames":
+			_profile_frames(item, int(step.frames), int(step.get("warmup", 12)))
 		"key":
 			_key(OS.find_keycode_from_string(step.name), step.down)
 		"action":

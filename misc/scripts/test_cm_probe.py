@@ -54,14 +54,16 @@ def test_suite(engine: Path, project: Path, render: bool) -> None:
     )
     (project / "main.tscn").write_text(SCENE, encoding="utf-8")
 
-    def case(name, steps, expected=0, timeout=240, display=False, profile=None):
+    def case(name, steps, expected=0, timeout=240, display=False, profile=None, realtime=False):
         folder = project / name
         spec = project / f"{name}.json"
         if isinstance(steps, str):
             spec.write_text(steps, encoding="utf-8")
         else:
             spec.write_text(json.dumps({"schema": 1, "steps": steps, "timeout_ticks": timeout}), encoding="utf-8")
-        command = [str(engine), "--path", str(project), "--fixed-fps", "60", "--quit-after", "300"]
+        command = [str(engine), "--path", str(project), "--quit-after", "300"]
+        if not realtime:
+            command.extend(["--fixed-fps", "60"])
         if not display:
             command.append("--headless")
         profile = profile or project / "saved profiles" / name
@@ -132,7 +134,31 @@ def test_suite(engine: Path, project: Path, render: bool) -> None:
     case("unsupported", [{"op": "eval", "code": "ignored"}], 2)
     case("invalid_label", [{"op": "capture", "label": "../unexpected"}], 2)
     case("no_display", [{"op": "capture", "label": "headless"}], 2)
+    profile_step = {"op": "profile_frames", "frames": 12, "warmup": 3}
+    case("too_many_frames", [dict(profile_step, frames=36001)], 2)
+    case("bad_warmup", [dict(profile_step, warmup=-1)], 2)
+    case("fractional_frames", [dict(profile_step, frames=1.25)], 2)
+    no_gpu = case("profile_headless", [profile_step], 2, realtime=True)
+    assert "--headless" in no_gpu["failures"][0]["reason"]
     if render:
+        synthetic = case("fixed_profile", [profile_step], 2, display=True)
+        assert "--fixed-fps" in synthetic["failures"][0]["reason"]
+        frames = case(
+            "frame_times", [profile_step, dict(profile_step, frames=1, warmup=0), {"op": "sample"}],
+            display=True, realtime=True, timeout=900,
+        )
+        assert len(frames["steps"]) == 3
+        for index, count in enumerate([12, 1]):
+            sample = frames["steps"][index]["profile"]
+            assert sample["frames"] == count
+            assert sample["warmup"] == (3 if index == 0 else 0)
+            assert sample["size"][0] > 0 and sample["size"][1] > 0
+            assert sample["peak_draw_calls"] > 0
+            assert sample["adapter"] and sample["renderer"]
+            assert 0 < sample["min_ms"] <= sample["p50_ms"] <= sample["p95_ms"] <= sample["p99_ms"] <= sample["max_ms"]
+            assert abs(sample["mean_ms"] * sample["fps"] - 1000) < 0.01
+            assert abs(sample["mean_ms"] * count - sample["duration_ms"]) < 0.01
+        case("profile_timeout", [dict(profile_step, frames=36000)], 1, timeout=8, display=True, realtime=True)
         visible = case("visible", [{"op": "wait", "frames": 30}, {"op": "capture", "label": "ui"}], display=True)
         assert (project / "visible" / "ui.png").stat().st_size > 200
         assert visible["steps"][-1]["size"][0] > 0

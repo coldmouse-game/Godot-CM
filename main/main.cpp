@@ -4871,6 +4871,7 @@ int Main::start() {
 					probe->set_name("CMProbe");
 					probe->set_meta("case_path", cm_probe_path);
 					probe->set_meta("out_path", cm_output_path);
+					probe->set_meta("fixed_fps", fixed_fps);
 					probe->set_script(probe_script);
 					sml->get_root()->add_child(probe, false, Node::INTERNAL_MODE_BACK);
 				}
