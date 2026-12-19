@@ -6,7 +6,7 @@ const MAX_STEPS := 4096
 const MAX_TICKS := 360000
 const MAX_CASE_BYTES := 1024 * 1024
 const TREE_LIMIT := 512
-const NAMES := ["wait", "key", "action", "click", "mouse", "tree", "focus", "inspect", "expect", "capture", "sample"]
+const NAMES := ["wait", "wait_until", "key", "action", "click", "mouse", "tree", "focus", "inspect", "expect", "capture", "sample"]
 
 class Issues extends Logger:
 	var lock := Mutex.new()
@@ -32,6 +32,7 @@ var scenario_path := ""
 var tick := 0
 var step_index := 0
 var due := 0
+var waiting_since := -1
 var drawing := false
 var finishing := false
 var started_at := 0
@@ -90,10 +91,12 @@ func _validate(step: Dictionary) -> String:
 		"tree":
 			if not _whole(step.get("limit", 128), 1, TREE_LIMIT) or not _whole(step.get("depth", 5), 0, 32):
 				return "Expected depth 0..32 and limit 1..512."
-		"expect", "inspect":
+		"expect", "inspect", "wait_until":
 			if not _string(step.get("property")):
 				return "Missing property."
-			if op == "expect" and not step.has("equals"):
+			if op == "wait_until" and not _whole(step.get("timeout_ticks"), 1, MAX_TICKS):
+				return "wait_until needs a bounded timeout_ticks."
+			if op != "inspect" and not step.has("equals"):
 				return "Missing equals."
 			if not _is_number(step.get("tolerance", 0)) or step.get("tolerance", 0) < 0:
 				return "Tolerance must be nonnegative."
@@ -317,8 +320,28 @@ func _physics_process(_delta: float) -> void:
 	var step: Dictionary = plan[step_index]
 	var op: String = step.op
 	var item := {"step": step_index, "tick": tick, "op": op, "label": step.get("label", "")}
-	results.append(item)
+	if waiting_since < 0:
+		results.append(item)
+	else:
+		item = results[-1]
 	match op:
+		"wait_until":
+			# Keep one report entry per operation, including the final observation.
+			if waiting_since < 0:
+				waiting_since = tick
+			var path: String = step.get("path", ".")
+			item["path"] = path
+			item["property"] = step.property
+			item["expected"] = step.equals
+			item["waited_ticks"] = tick - waiting_since
+			item["value"] = null
+			item["readable"] = _read(_node_at(path), step.property, item)
+			item["ok"] = item.readable and _equal(item.value, step.equals, step.get("tolerance", 0.0))
+			if not item.ok:
+				if item.waited_ticks >= step.timeout_ticks:
+					_stop("Condition timed out: %s.%s" % [path, step.property], 1)
+				return
+			waiting_since = -1
 		"wait":
 			due = tick + int(step.frames)
 		"sample":

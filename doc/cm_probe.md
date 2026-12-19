@@ -40,6 +40,7 @@ Use one operation per step. Execution starts after scene readiness, before gamep
 | Operation | Fields | Meaning |
 |---|---|---|
 | `wait` | `frames` | Wait a positive integral number of physics ticks. |
+| `wait_until` | `path`, `property`, `equals`, `timeout_ticks`, optional `tolerance` | Poll once per physics tick. An unreadable property keeps waiting. A match on the last permitted tick succeeds. One report entry contains the last value, whether it was readable and the number of ticks waited. |
 | `key` | `name`, `down` | Dispatch a key event using a Godot key name and boolean press state. |
 | `action` | `name`, `down` | Set a named InputMap action for polling. Use a key event for input callbacks. |
 | `mouse` | `x`, `y` | Dispatch relative mouse motion in pixels. |

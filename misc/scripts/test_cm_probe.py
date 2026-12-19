@@ -13,6 +13,14 @@ script/source = "extends Node
 var hits := 0
 var motion := Vector2.ZERO
 var loaded := false
+var elapsed := 0
+
+func _physics_process(_dt):
+    elapsed += 1
+    if elapsed == 8:
+        var late = Node.new()
+        late.name = \\"Late\\"
+        add_child(late)
 
 func _ready():
     loaded = FileAccess.file_exists(\\"user://sentinel.txt\\")
@@ -103,6 +111,18 @@ def test_suite(engine: Path, project: Path, render: bool) -> None:
     assert len(tree["nodes"]) == 2 and tree["truncated"]
     assert result["steps"][5]["value"] == "Test button"
     assert result["steps"][-1]["metrics"]["objects"] > 0
+    until = {
+        "op": "wait_until", "path": "Late", "property": "@exists", "equals": True, "timeout_ticks": 15,
+    }
+    late = case("late_child", [until, {"op": "expect", "path": "Late", "property": "@type", "equals": "Node"}])
+    assert len(late["steps"]) == 2 and 1 <= late["steps"][0]["waited_ticks"] <= 9
+    immediately = case("immediate", [dict(until, path="Start")])
+    assert immediately["steps"][0]["waited_ticks"] == 0
+    timeout = case("no_child", [dict(until, path="Never", timeout_ticks=4)], 1)
+    assert len(timeout["steps"]) == 1 and timeout["steps"][0]["waited_ticks"] == 4
+    assert timeout["steps"][0]["value"] is False
+    case("unreadable", [dict(until, property="missing", equals=None)], 1)
+    case("zero_timeout", [dict(until, timeout_ticks=0)], 2)
     mismatch = case("mismatch", [{"op": "expect", "property": "hits", "equals": 39}], 1)
     assert mismatch["steps"][0]["value"] == 0
     case("missing", [{"op": "inspect", "path": "Absent", "property": "visible"}], 1)
