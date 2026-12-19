@@ -78,6 +78,9 @@ private:
 	static OS *singleton;
 	static uint64_t target_ticks;
 	String _execpath;
+#ifdef TOOLS_ENABLED
+	String user_data_dir_override;
+#endif
 	List<String> _cmdline;
 	List<String> _user_args;
 	bool _keep_screen_on = true; // set default value to true, because this had been true before godot 2.0.
@@ -253,6 +256,10 @@ public:
 
 	Vector<String> get_debug_build_id(const String &p_path) const;
 
+#ifdef TOOLS_ENABLED
+	// Set during CLI parsing, before project settings and user files are opened.
+	void set_user_data_dir_override(const String &p_path) { user_data_dir_override = p_path; }
+#endif
 	void ensure_user_data_dir();
 
 	// NOTE: MainLoop is forward-declared in OS and should be included to use this.

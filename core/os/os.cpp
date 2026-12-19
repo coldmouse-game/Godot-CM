@@ -334,6 +334,11 @@ String OS::get_user_data_dir(const String &p_user_dir) const {
 }
 
 String OS::get_user_data_dir() const {
+#ifdef TOOLS_ENABLED
+	if (!user_data_dir_override.is_empty()) {
+		return user_data_dir_override;
+	}
+#endif
 	String appname = get_safe_dir_name(GLOBAL_GET("application/config/name"));
 	if (!appname.is_empty()) {
 		bool use_custom_dir = GLOBAL_GET("application/config/use_custom_user_dir");

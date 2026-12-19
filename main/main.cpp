@@ -221,6 +221,7 @@ static uint64_t quit_after = 0;
 #if defined(TOOLS_ENABLED) && defined(MODULE_GDSCRIPT_ENABLED)
 static String cm_probe_path;
 static String cm_output_path;
+static String cm_user_dir;
 #endif
 #ifdef TOOLS_ENABLED
 static ProcessID editor_pid = 0;
@@ -517,6 +518,7 @@ void Main::print_help(const char *p_binary) {
 #ifdef MODULE_GDSCRIPT_ENABLED
 	print_help_option("--cm-probe <case.json>", "Run a local CM scene check and exit with a JSON report.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--cm-out <directory>", "Directory for CM reports and captures (default: user://cm-reports).\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--cm-user-dir <absolute path>", "Use a separate local user:// directory for this run. No reset or deletion.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 	print_help_option("-e, --editor", "Start the editor instead of running the scene.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("-p, --project-manager", "Start the project manager, even if a project is auto-detected.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1726,13 +1728,21 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			display_driver = NULL_DISPLAY_DRIVER;
 			main_args.push_back(arg);
 #ifdef MODULE_GDSCRIPT_ENABLED
-		} else if (arg == "--cm-probe" || arg == "--cm-out") {
-			String &value = arg == "--cm-probe" ? cm_probe_path : cm_output_path;
+		} else if (arg == "--cm-probe" || arg == "--cm-out" || arg == "--cm-user-dir") {
+			String &value = arg == "--cm-probe" ? cm_probe_path : (arg == "--cm-out" ? cm_output_path : cm_user_dir);
 			if (!value.is_empty() || !N || N->get().is_empty() || N->get().begins_with("--")) {
 				OS::get_singleton()->print("Expected one path for %s, aborting.\n", arg.utf8().get_data());
 				goto error;
 			}
 			value = N->get().replace_char('\\', '/');
+			if (arg == "--cm-user-dir") {
+				// Resolve independently of --path. Resource and network paths are not data roots.
+				if (!value.is_absolute_path() || value.contains("://") || value.begins_with("//")) {
+					OS::get_singleton()->print("--cm-user-dir expects an absolute local filesystem path.\n");
+					goto error;
+				}
+				OS::get_singleton()->set_user_data_dir_override(value.simplify_path());
+			}
 			N = N->next();
 		} else if (arg == "--gdscript-docs") {
 			if (N) {

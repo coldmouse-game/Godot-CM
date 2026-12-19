@@ -12,6 +12,13 @@ SCENE = """[gd_scene load_steps=2 format=3]
 script/source = "extends Node
 var hits := 0
 var motion := Vector2.ZERO
+var loaded := false
+
+func _ready():
+    loaded = FileAccess.file_exists(\\"user://sentinel.txt\\")
+    var file = FileAccess.open(\\"user://sentinel.txt\\", FileAccess.WRITE)
+    file.store_string(\\"persistent\\")
+    file.close()
 
 func _input(event):
     if event is InputEventKey and event.pressed and event.keycode==KEY_SPACE:
@@ -39,7 +46,7 @@ def test_suite(engine: Path, project: Path, render: bool) -> None:
     )
     (project / "main.tscn").write_text(SCENE, encoding="utf-8")
 
-    def case(name, steps, expected=0, timeout=240, display=False):
+    def case(name, steps, expected=0, timeout=240, display=False, profile=None):
         folder = project / name
         spec = project / f"{name}.json"
         if isinstance(steps, str):
@@ -49,7 +56,8 @@ def test_suite(engine: Path, project: Path, render: bool) -> None:
         command = [str(engine), "--path", str(project), "--fixed-fps", "60", "--quit-after", "300"]
         if not display:
             command.append("--headless")
-        command.extend(["--cm-probe", str(spec), "--cm-out", str(folder)])
+        profile = profile or project / "saved profiles" / name
+        command.extend(["--cm-user-dir", str(profile), "--cm-probe", str(spec), "--cm-out", str(folder)])
         result = run(command, timeout=40, stdout=PIPE, stderr=STDOUT, encoding="utf-8", errors="replace")
         report_path = folder / "report.json"
         assert report_path.is_file(), (name, result.returncode, result.stdout)
@@ -60,6 +68,16 @@ def test_suite(engine: Path, project: Path, render: bool) -> None:
         print("PASS", name, result.returncode)
         return report
 
+    isolated = project / "临时 user files" / "one"
+    case("clean", [{"op": "expect", "property": "loaded", "equals": False}], profile=isolated)
+    assert (isolated / "sentinel.txt").read_text() == "persistent"
+    case("reload", [{"op": "expect", "property": "loaded", "equals": True}], profile=isolated)
+    case("separate", [{"op": "expect", "property": "loaded", "equals": False}])
+    for invalid in ["relative", "res://user", "user://another", "//example.invalid/data"]:
+        cmd = [str(engine), "--headless", "--path", str(project), "--quit", "--cm-user-dir", invalid]
+        bad = run(cmd, timeout=15, stdout=PIPE, stderr=STDOUT)
+        assert bad.returncode != 0 and b"--cm-user-dir expects" in bad.stdout, (invalid, bad.stdout)
+    print("PASS invalid user roots")
     result = case(
         "input",
         [

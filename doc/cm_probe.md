@@ -1,6 +1,10 @@
 # CM scene probe
 
-The CM editor can exercise an actual game scene from a JSON file. A tool or developer can inspect the live tree, replay input and check properties without modifying the project. No service, remote port, AI provider or external dependencies are involved. Use a trusted project and disposable save data. Input runs the game's own logic and can change its saves.
+The CM editor can exercise an actual game scene from a JSON file. A tool or developer can inspect the live tree, replay input and check properties without modifying the project. No service, remote port, AI provider or external dependencies are involved. Use a trusted project. Input runs the game's own logic and can change saves.
+
+## Isolated saves
+
+Pass `--cm-user-dir <absolute local directory>` to the GDScript-enabled editor executable to redirect `user://` for one process, including autoloads, settings, log files, headless scripts and ordinary project runs. The directory can contain spaces. This option is independent of `--path` and `--cm-out`. It never clears, copies or imports files. Use a new directory per player or test and reuse it only when testing reloads. Without this option, Godot keeps its normal user directory. Export templates do not implement it. This is not a sandbox for project scripts that access arbitrary files.
 
 ## Run
 
